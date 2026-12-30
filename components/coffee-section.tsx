@@ -33,6 +33,9 @@ type CoffeeData = {
   agitation: string
 }
 
+// Dev only while the simulator is being refined
+const showSimulator = process.env.NODE_ENV === "development"
+
 const currentCoffee: CoffeeData = {
   name: "Rodrigo Sanchez - Passion Fruit",
   url: "https://www.blackwhiteroasters.com/products/r-rodrigo-sanchez-passion-fruit",
@@ -186,7 +189,7 @@ export function CoffeeSection() {
       </p>
 
       {/* Main content grid */}
-      <div className="grid lg:grid-cols-2 gap-6">
+      <div className={showSimulator ? "grid lg:grid-cols-2 gap-6" : "grid gap-6"}>
         {/* Left side - Coffee card */}
         <div className="bg-card border border-border rounded-xl p-6 md:p-8 relative">
           {/* History button */}
@@ -410,7 +413,7 @@ export function CoffeeSection() {
         </div>
 
         {/* Right side - Pour Over Simulator (dev only while being refined) */}
-        {process.env.NODE_ENV === 'development' && <PourOverSimulator />}
+        {showSimulator && <PourOverSimulator />}
       </div>
     </div>
   )

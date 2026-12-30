@@ -32,7 +32,7 @@ export function ProjectCard({ project, featured }: ProjectCardProps) {
   return (
     <div
       className={`group relative flex flex-col p-6 bg-card border border-border rounded-lg transition-all duration-300 hover:border-primary/50 hover:shadow-lg ${
-        featured ? "md:col-span-2" : ""
+        featured ? "md:col-span-2" : "md:last:odd:col-span-2"
       }`}
     >
       {/* Header */}
@@ -66,7 +66,7 @@ export function ProjectCard({ project, featured }: ProjectCardProps) {
 
       {/* Description */}
       <p className="text-muted-foreground text-sm leading-relaxed flex-1 mb-4">
-        {project.description || "No description available"}
+        {project.description}
       </p>
 
       {/* Footer */}

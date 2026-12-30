@@ -39,7 +39,7 @@ function ChangeIndicator({ change }: { change: number }) {
           </span>
         </TooltipTrigger>
         <TooltipContent>
-          <p className="text-xs">Change in activity since last month</p>
+          <p className="text-xs">Change between the last two full months</p>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
