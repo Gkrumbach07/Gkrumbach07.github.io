@@ -6,7 +6,7 @@ import { useTheme } from "./theme-provider"
 import { Lightning, WeatherLayer } from "./weather-layer"
 import { HALF_WIDTH, SKY_TOP, WATERLINE, bank, birch, clouds, glitter, hills, pines, shore, stars, water } from "@/lib/scene/art"
 import { conditionsFor } from "@/lib/scene/season"
-import { placeBody, scenePalette } from "@/lib/scene/sky"
+import { lightAltitude, placeBody, scenePalette } from "@/lib/scene/sky"
 import { useSceneState } from "@/lib/scene/use-scene-state"
 import { DEFAULT_LATITUDE } from "@/lib/theme-init"
 
@@ -53,12 +53,11 @@ function Prop({ x, y, w, h, className = "", hidden, children }: { x: number; y: 
   )
 }
 
-/** Outline of the lit part of the moon, centred on 0,0. Phase runs 0 (new) to 0.5 (full) to 1. */
+/** Outline of the lit part of the moon with its lit side to the right. Phase runs from 0 (new) to 0.5 (full). */
 function moonPath(phase: number, r: number): string {
   const terminator = Math.cos(phase * 2 * Math.PI) * r
-  const waxing = phase < 0.5
-  const sweep = waxing === terminator < 0 ? 1 : 0
-  return `M0 ${-r}A${r} ${r} 0 0 ${waxing ? 1 : 0} 0 ${r}A${Math.abs(terminator).toFixed(2)} ${r} 0 0 ${sweep} 0 ${-r}Z`
+  const sweep = terminator < 0 ? 1 : 0
+  return `M0 ${-r}A${r} ${r} 0 0 1 0 ${r}A${Math.abs(terminator).toFixed(2)} ${r} 0 0 ${sweep} 0 ${-r}Z`
 }
 
 const amount = (name: string) => ({ opacity: `var(--is-${name})` })
@@ -69,7 +68,7 @@ const amount = (name: string) => ({ opacity: `var(--is-${name})` })
  * --ink and --shade colours.
  */
 export function LandscapeScene({ firstPaint, children }: { firstPaint: string; children: ReactNode }) {
-  const { timeOfDay, sunPosition, moonPosition, moonPhase, location, selectedDate, weather } = useTheme()
+  const { timeOfDay, sky, location, selectedDate, weather } = useTheme()
   const { scrollY } = useScroll()
 
   // Which part of the artwork the window shows, in artwork units
@@ -98,36 +97,38 @@ export function LandscapeScene({ firstPaint, children }: { firstPaint: string; c
   const day = selectedDate.toDateString()
   const target = useMemo(
     () =>
-      sunPosition && moonPosition
-        ? { conditions: conditionsFor(new Date(day), latitude, weather), sun: sunPosition, moon: moonPosition }
-        : null,
-    [day, latitude, weather, sunPosition, moonPosition],
+      sky ? { conditions: conditionsFor(new Date(day), latitude, weather), sky } : null,
+    [day, latitude, weather, sky],
   )
   const state = useSceneState(target, `${day} ${weather}`)
 
   const { sun, moon, light, palette } = useMemo(() => {
     if (!state || !view) return { sun: null, moon: null, light: 0, palette: undefined }
-    const sun = placeBody(state.sun, latitude, view.left, view.right, SUN_RADIUS, view.top)
-    const moon = placeBody(state.moon, latitude, view.left, view.right, MOON_RADIUS, view.top)
+    const sun = placeBody(state.sky.sun, latitude, view.left, view.right, SUN_RADIUS, view.top)
+    const moon = placeBody(state.sky.moon, latitude, view.left, view.right, MOON_RADIUS, view.top)
     const light = sun.visible ? Math.max(-1, Math.min(1, (sun.x - (view.left + view.right) / 2) / 400)) : 0
-    return { sun, moon, light, palette: scenePalette(sun.altitudeDeg, state.conditions, light) }
+    return { sun, moon, light, palette: scenePalette(lightAltitude(sun.altitudeDeg, state.dark), state.conditions, light) }
   }, [state, latitude, view])
 
   const now = state?.conditions
   const cloud = now?.cloud ?? 0
   const ice = now?.ice ?? 0
-  const night = sun ? sun.altitudeDeg < -6 : false
-  const moonUp = moon?.visible && moonPhase > 0.02 && moonPhase < 0.98
+  const { solar = null, lunar = null, phase = 0, towardsSun = { x: 1, y: 0 } } = state?.sky ?? {}
+  const dark = state?.dark ?? 0
+  const night = sun ? lightAltitude(sun.altitudeDeg, dark) < -6 : false
+  const moonUp = moon?.visible && phase > 0.02 && phase < 0.98
+  // The corona only shows once the last of the sun has gone
+  const totality = Math.max(0, (dark - 0.6) / 0.4)
   // The sky turns a full width of the star field in a day
-  const starShift = (timeOfDay / 24) * HALF_WIDTH * 2
+  const starShift = (latitude < 0 ? 1 - timeOfDay / 24 : timeOfDay / 24) * HALF_WIDTH * 2
 
   // Strongest when the light comes in low across the water; dull on ice and under cloud
   const dull = (1 - 0.65 * ice) * (1 - 0.85 * cloud)
-  const sunGlitter = sun && sun.altitudeDeg > -1 ? dull * Math.min(1, (sun.altitudeDeg + 1) / 3) * (0.5 + 0.45 * Math.max(0, 1 - sun.altitudeDeg / 35)) : 0
-  const moonGlitter = night && moonUp && moon.altitudeDeg > 0 ? dull * 0.5 * Math.min(1, moon.altitudeDeg / 5) : 0
+  const sunGlitter = sun && sun.altitudeDeg > -1 ? (1 - dark) * dull * Math.min(1, (sun.altitudeDeg + 1) / 3) * (0.5 + 0.45 * Math.max(0, 1 - sun.altitudeDeg / 35)) : 0
+  const moonGlitter = night && moonUp && moon.altitudeDeg > 0 ? (1 - 0.9 * (lunar?.covered ?? 0)) * dull * 0.5 * Math.min(1, moon.altitudeDeg / 5) : 0
 
   // The tent's shadow falls towards us, away from the sun, and stretches as it gets low
-  const sunlight = sun ? Math.max(0, Math.min(1, sun.altitudeDeg / 6)) * (1 - 0.75 * cloud) : 0
+  const sunlight = sun ? Math.max(0, Math.min(1, sun.altitudeDeg / 6)) * (1 - 0.75 * cloud) * (1 - dark) : 0
   const reach = sun ? 1 + 0.9 * Math.max(0, 1 - sun.altitudeDeg / 35) : 1
   const sx = -light * 95 * reach, sy = 24 * reach
 
@@ -151,6 +152,12 @@ export function LandscapeScene({ firstPaint, children }: { firstPaint: string; c
                 <stop offset="0.12" stopColor="var(--halo)" stopOpacity="0.42" />
                 <stop offset="0.4" stopColor="var(--halo)" stopOpacity="0.14" />
                 <stop offset="1" stopColor="var(--halo)" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="corona">
+                <stop offset="0.23" stopColor="#ffffff" stopOpacity="0.95" />
+                <stop offset="0.32" stopColor="#eef3ff" stopOpacity="0.5" />
+                <stop offset="0.55" stopColor="#d5e0fb" stopOpacity="0.16" />
+                <stop offset="1" stopColor="#c4d3f7" stopOpacity="0" />
               </radialGradient>
               <radialGradient id="moonlight">
                 <stop offset="0" stopColor="#cfe0ff" stopOpacity="0.38" />
@@ -186,18 +193,69 @@ export function LandscapeScene({ firstPaint, children }: { firstPaint: string; c
 
             {moonUp && (
               <g transform={`translate(${moon.x} ${moon.y})`} data-body="moon" opacity={(night ? 1 : 0.55) * (1 - 0.6 * cloud ** 2)}>
-                {night && <circle r="230" fill="url(#moonlight)" />}
+                {night && <circle r="230" fill="url(#moonlight)" opacity={1 - 0.8 * (lunar?.covered ?? 0)} />}
                 {night && <circle r={MOON_RADIUS} fill="#1c2b4a" opacity={Math.max(0, 1 - 2 * cloud)} />}
-                <g transform={latitude < 0 ? "scale(-1 1)" : undefined}>
-                  <path d={moonPath(moonPhase, MOON_RADIUS)} fill={night ? "#f2efdf" : "#ffffff"} />
-                </g>
+                {/* The lit side faces the sun */}
+                <path
+                  d={moonPath(Math.min(phase, 1 - phase), MOON_RADIUS)}
+                  transform={`rotate(${((Math.atan2(-towardsSun.y, towardsSun.x) * 180) / Math.PI).toFixed(1)})`}
+                  fill={night ? "#f2efdf" : "#ffffff"}
+                />
+                {lunar && (
+                  <g clipPath="url(#moon-disc)" data-eclipse="lunar">
+                    <defs>
+                      <clipPath id="moon-disc">
+                        <circle r={MOON_RADIUS} />
+                      </clipPath>
+                      <radialGradient id="penumbra">
+                        <stop offset={lunar.umbra / lunar.penumbra} stopColor="#1b1a26" stopOpacity="0.6" />
+                        <stop offset="1" stopColor="#1b1a26" stopOpacity="0" />
+                      </radialGradient>
+                      {/* Sunlight bent through Earth's air: deep red in the middle, copper at the edge */}
+                      <radialGradient id="umbra">
+                        <stop offset="0" stopColor="#7d2a1b" />
+                        <stop offset="0.7" stopColor="#b04a2a" />
+                        <stop offset="1" stopColor="#d08a5c" />
+                      </radialGradient>
+                    </defs>
+                    <g transform={`translate(${lunar.x * MOON_RADIUS} ${-lunar.y * MOON_RADIUS})`}>
+                      <circle r={lunar.penumbra * MOON_RADIUS} fill="url(#penumbra)" />
+                      <circle r={lunar.umbra * MOON_RADIUS} fill="url(#umbra)" />
+                      {/* Next to the bright part the shadow just looks dark; the red shows once it is mostly covered */}
+                      <circle r={lunar.umbra * MOON_RADIUS} fill="#231c2a" opacity={0.85 * (1 - lunar.covered ** 3)} />
+                    </g>
+                  </g>
+                )}
               </g>
             )}
 
             {sun?.visible && (
               <g transform={`translate(${sun.x} ${sun.y})`} data-body="sun" opacity={1 - 0.6 * cloud ** 2}>
-                <circle r="420" fill="url(#halo)" opacity={Math.max(0, Math.min(1, (sun.altitudeDeg + 6) / 7))} />
-                <circle r={SUN_RADIUS} fill="url(#sun)" />
+                <circle r="420" fill="url(#halo)" opacity={Math.max(0, Math.min(1, (sun.altitudeDeg + 6) / 7)) * (1 - dark)} />
+                {solar && (
+                  <mask id="moon-bite" maskUnits="userSpaceOnUse" x={-SUN_RADIUS} y={-SUN_RADIUS} width={SUN_RADIUS * 2} height={SUN_RADIUS * 2}>
+                    <rect x={-SUN_RADIUS} y={-SUN_RADIUS} width={SUN_RADIUS * 2} height={SUN_RADIUS * 2} fill="#fff" />
+                    <circle cx={solar.x * SUN_RADIUS} cy={-solar.y * SUN_RADIUS} r={solar.r * SUN_RADIUS} fill="#000" />
+                  </mask>
+                )}
+                {/* A dusky moon, so a thin crescent or ring still reads against a pale sky */}
+                {solar && (
+                  <g clipPath="url(#sun-disc)" opacity={(0.55 + 0.25 * solar.covered) * (1 - totality)}>
+                    <clipPath id="sun-disc">
+                      <circle r={SUN_RADIUS} />
+                    </clipPath>
+                    <circle cx={solar.x * SUN_RADIUS} cy={-solar.y * SUN_RADIUS} r={solar.r * SUN_RADIUS} fill="#3f5666" />
+                  </g>
+                )}
+                {solar && totality > 0 && (
+                  <g opacity={totality} transform={`translate(${solar.x * SUN_RADIUS} ${-solar.y * SUN_RADIUS})`}>
+                    <circle r={SUN_RADIUS * 4.2} fill="url(#corona)" />
+                    <circle r={solar.r * SUN_RADIUS} fill="#0b1020" />
+                  </g>
+                )}
+                <circle r={SUN_RADIUS} fill="url(#sun)" mask={solar ? "url(#moon-bite)" : undefined} data-eclipse={solar ? "solar" : undefined} />
+                {/* What is left of the sun gets a stronger colour as it thins out */}
+                {solar && <circle r={SUN_RADIUS} fill="#ffb21e" opacity={solar.covered} mask="url(#moon-bite)" />}
               </g>
             )}
 

@@ -6,7 +6,6 @@ import { Calendar } from "./ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip"
 import { CalendarIcon, RotateCcw, MapPin } from "lucide-react"
-import { useMemo } from "react"
 import { cn } from "@/lib/utils"
 
 export function Sundial() {
@@ -15,7 +14,6 @@ export function Sundial() {
     setTimeOfDay,
     isManualOverride,
     setManualOverride,
-    sunPosition,
     sunTimes,
     selectedDate,
     setSelectedDate,
@@ -24,33 +22,6 @@ export function Sundial() {
     hasLocationPermission,
     location,
   } = useTheme()
-
-  // ... existing code for sunArc, sunVerticalOffset, handleValueChange ...
-
-  const sunArc = useMemo(() => {
-    if (!sunTimes) return null
-
-    const sunrise = sunTimes.sunrise.getHours() + sunTimes.sunrise.getMinutes() / 60
-    const sunset = sunTimes.sunset.getHours() + sunTimes.sunset.getMinutes() / 60
-
-    const dayLength = sunset - sunrise
-    const arcLookup: { [key: string]: number } = {}
-
-    for (let hour = 0; hour <= 24; hour += 0.1) {
-      let verticalOffset = 0
-
-      if (hour >= sunrise && hour <= sunset) {
-        const progress = (hour - sunrise) / dayLength
-        verticalOffset = -20 * Math.sin(progress * Math.PI)
-      } else {
-        verticalOffset = 0
-      }
-
-      arcLookup[hour.toFixed(1)] = verticalOffset
-    }
-
-    return arcLookup
-  }, [sunTimes])
 
   const handleValueChange = (value: number[]) => {
     setTimeOfDay(value[0])
@@ -99,8 +70,10 @@ export function Sundial() {
     return "Calculate sun position from your current location"
   }
 
-  const sunrisePos = sunTimes ? ((sunTimes.sunrise.getHours() + sunTimes.sunrise.getMinutes() / 60) / 24) * 100 : 25
-  const sunsetPos = sunTimes ? ((sunTimes.sunset.getHours() + sunTimes.sunset.getMinutes() / 60) / 24) * 100 : 75
+  const dayShare = (time: Date | null | undefined, fallback: number) =>
+    time ? ((time.getHours() + time.getMinutes() / 60) / 24) * 100 : fallback
+  const sunrisePos = dayShare(sunTimes?.sunrise, 25)
+  const sunsetPos = dayShare(sunTimes?.sunset, 75)
 
   return (
     <TooltipProvider>
