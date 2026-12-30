@@ -2,11 +2,16 @@
 
 import type * as React from "react"
 import { createContext, useContext, useEffect, useState, useCallback } from "react"
-import SunCalc from "suncalc3"
 import { DEFAULT_LATITUDE, longitudeFromTimezone } from "@/lib/theme-init"
+import { eclipseDarkness, lightAltitude, type Sky } from "@/lib/scene/sky"
 import { autoWeather, type Weather, type WeatherChoice } from "@/lib/scene/season"
 
 type ThemeMode = "auto" | "day" | "night"
+
+type SunTimes = { sunrise: Date | null; sunset: Date | null }
+
+// Large, and not needed until the page is running
+const loadAstronomy = () => import("@/lib/scene/astronomy")
 
 const defaultLocation = () => ({ lat: DEFAULT_LATITUDE, lon: longitudeFromTimezone() })
 
@@ -16,17 +21,10 @@ interface ThemeContextType {
   isDark: boolean
   isManualOverride: boolean
   setManualOverride: (override: boolean) => void
-  sunPosition: { altitude: number; azimuth: number } | null
-  moonPosition: { altitude: number; azimuth: number } | null
-  moonPhase: number
-  sunTimes: {
-    sunrise: Date
-    sunset: Date
-    dawn: Date
-    dusk: Date
-    sunriseEnd?: { azimuth: number }
-    sunsetStart?: { azimuth: number }
-  } | null
+  /** Where the sun and moon are, and any eclipse; null until worked out */
+  sky: Sky | null
+  /** For the selected day; each is null where the sun never crosses the horizon */
+  sunTimes: SunTimes | null
   selectedDate: Date
   setSelectedDate: (date: Date) => void
   themeMode: ThemeMode
@@ -49,17 +47,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [mounted, setMounted] = useState(false)
   const [location, setLocation] = useState<{ lat: number; lon: number } | null>(null)
   const [hasLocationPermission, setHasLocationPermission] = useState(false)
-  const [sunPosition, setSunPosition] = useState<{ altitude: number; azimuth: number } | null>(null)
-  const [moonPosition, setMoonPosition] = useState<{ altitude: number; azimuth: number } | null>(null)
-  const [moonPhase, setMoonPhase] = useState(0)
-  const [sunTimes, setSunTimes] = useState<{
-    sunrise: Date
-    sunset: Date
-    dawn: Date
-    dusk: Date
-    sunriseEnd?: { azimuth: number }
-    sunsetStart?: { azimuth: number }
-  } | null>(null)
+  const [sky, setSky] = useState<Sky | null>(null)
+  const [sunTimes, setSunTimes] = useState<SunTimes | null>(null)
+  const [eclipseDay, setEclipseDay] = useState(false)
   const [selectedDate, setSelectedDate] = useState<Date>(new Date())
   const [weatherChoice, setWeatherChoice] = useState<WeatherChoice>("auto")
   const [themeMode, setThemeModeState] = useState<ThemeMode>("auto")
@@ -133,56 +123,39 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setLocation(defaultLocation())
   }, [])
 
+  // Where the sun and moon are
   useEffect(() => {
     if (!location) return
-
-    const updateAstronomicalData = () => {
-      const currentDate = new Date(
-        selectedDate.getFullYear(),
-        selectedDate.getMonth(),
-        selectedDate.getDate(),
-        Math.floor(timeOfDay),
-        (timeOfDay % 1) * 60,
-      )
-
-      // Calculate sun position
-      const sunPos = SunCalc.getPosition(currentDate, location.lat, location.lon)
-      setSunPosition({
-        altitude: sunPos.altitude,
-        azimuth: sunPos.azimuth,
-      })
-
-      // Calculate moon position
-      const moonPos = SunCalc.getMoonPosition(currentDate, location.lat, location.lon)
-      setMoonPosition({
-        altitude: moonPos.altitude,
-        azimuth: moonPos.azimuth,
-      })
-
-      // Calculate moon phase
-      const moonIllum = SunCalc.getMoonIllumination(currentDate)
-      setMoonPhase(moonIllum.phaseValue)
-
-      // Calculate sun times for the selected date
-      const times = SunCalc.getSunTimes(currentDate, location.lat, location.lon)
-      setSunTimes({
-        sunrise: times.sunriseStart.value,
-        sunset: times.sunsetEnd.value,
-        dawn: times.civilDawn.value,
-        dusk: times.civilDusk.value,
-        sunriseEnd: times.sunriseEnd ? { azimuth: SunCalc.getPosition(times.sunriseEnd.value, location.lat, location.lon).azimuth } : undefined,
-        sunsetStart: times.sunsetStart ? { azimuth: SunCalc.getPosition(times.sunsetStart.value, location.lat, location.lon).azimuth } : undefined,
-      })
+    let stale = false
+    loadAstronomy().then(({ skyAt }) => {
+      if (stale) return
+      const [year, month, day] = [selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate()]
+      const hour = Math.floor(timeOfDay)
+      setSky(skyAt(new Date(year, month, day, hour, 0, (timeOfDay - hour) * 3600), location.lat, location.lon))
+    })
+    return () => {
+      stale = true
     }
-
-    updateAstronomicalData()
-
-    // Update astronomical data every minute
-    const interval = setInterval(updateAstronomicalData, 60000)
-    return () => clearInterval(interval)
   }, [location, timeOfDay, selectedDate])
 
-  const isDark = sunPosition ? sunPosition.altitude < 0 : timeOfDay < 6 || timeOfDay >= 18
+  // Things that only change with the day
+  const midnight = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate()).getTime()
+  useEffect(() => {
+    if (!location) return
+    let stale = false
+    loadAstronomy().then(({ sunTimesFor, isEclipseDay }) => {
+      if (stale) return
+      setSunTimes(sunTimesFor(new Date(midnight), location.lat, location.lon))
+      setEclipseDay(isEclipseDay(new Date(midnight)))
+    })
+    return () => {
+      stale = true
+    }
+  }, [location, midnight])
+
+  const isDark = sky
+    ? lightAltitude((sky.sun.altitude * 180) / Math.PI, eclipseDarkness(sky.solar?.covered ?? 0)) < 0
+    : timeOfDay < 6 || timeOfDay >= 18
 
   // Sync to local time on mount
   useEffect(() => {
@@ -223,14 +196,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // Apply dark class to document
   useEffect(() => {
     // Until the sun position is known, keep the class set by themeInitScript
-    if (!mounted || !sunPosition) return
+    if (!mounted || !sky) return
 
     if (isDark) {
       document.documentElement.classList.add("dark")
     } else {
       document.documentElement.classList.remove("dark")
     }
-  }, [isDark, mounted, sunPosition])
+  }, [isDark, mounted, sky])
 
   const setTimeOfDay = useCallback((time: number) => {
     setTimeOfDayState(time)
@@ -247,9 +220,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           isDark: false,
           isManualOverride: false,
           setManualOverride,
-          sunPosition: null,
-          moonPosition: null,
-          moonPhase: 0,
+          sky: null,
           sunTimes: null,
           selectedDate: new Date(),
           setSelectedDate,
@@ -276,9 +247,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         isDark,
         isManualOverride,
         setManualOverride,
-        sunPosition,
-        moonPosition,
-        moonPhase,
+        sky,
         sunTimes,
         selectedDate,
         setSelectedDate,
@@ -287,7 +256,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         requestLocation,
         hasLocationPermission,
         location,
-        weather: weatherChoice === "auto" ? autoWeather(selectedDate, location?.lat ?? DEFAULT_LATITUDE) : weatherChoice,
+        // Made-up clouds shouldn't hide a real eclipse
+        weather: weatherChoice !== "auto" ? weatherChoice : eclipseDay ? "clear" : autoWeather(selectedDate, location?.lat ?? DEFAULT_LATITUDE),
         weatherChoice,
         setWeatherChoice,
       }}

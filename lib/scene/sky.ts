@@ -7,7 +7,22 @@
 import { SKY_TOP, SUN_REACH, skylineAt } from "./art"
 import type { Conditions } from "./season"
 
+/** Apparent position in radians; azimuth runs clockwise from north */
 export type Body = { altitude: number; azimuth: number }
+/** A distance on the sky as seen by someone facing it: right and up */
+export type Offset = { x: number; y: number }
+export type Sky = {
+  sun: Body
+  moon: Body
+  /** 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter */
+  phase: number
+  /** Direction from the moon to the sun, which is the side of the moon that is lit */
+  towardsSun: Offset
+  /** The moon in front of the sun, in sun radii. `covered` is the share of the sun hidden. */
+  solar: (Offset & { r: number; covered: number }) | null
+  /** Earth's shadow on the moon, in moon radii. `covered` is the share of the moon in full shadow. */
+  lunar: (Offset & { umbra: number; penumbra: number; covered: number }) | null
+}
 export type Placement = { x: number; y: number; visible: boolean; altitudeDeg: number }
 
 const DEG = 180 / Math.PI
@@ -43,13 +58,30 @@ export function placeBody(body: Body, latitudeDeg: number, left: number, right: 
   const margin = radius * 1.8
   const from = Math.max(left + margin, -SUN_REACH)
   const to = Math.min(right - margin, SUN_REACH)
-  const x = from + (to - from) * arcProgress(body, latitudeDeg)
+  // We look towards the equator, so south of it the sun rises on the right
+  const progress = arcProgress(body, latitudeDeg)
+  const x = from + (to - from) * (latitudeDeg < 0 ? 1 - progress : progress)
   const skyline = skylineAt(x)
   const y =
     altitudeDeg >= 0
       ? skyline - (skyline - top) * Math.pow(Math.sin(body.altitude), 0.65)
       : skyline - altitudeDeg * 14
   return { x, y, visible: altitudeDeg > -6, altitudeDeg }
+}
+
+/**
+ * How dark an eclipse makes the day, 0 to 1. Eyes adapt, so it is barely noticeable until
+ * about nine tenths of the sun is hidden, then falls quickly to twilight.
+ */
+export function eclipseDarkness(covered: number): number {
+  return Math.pow(-Math.log10(Math.max(1 - covered, 1e-4)) / 4, 1.5)
+}
+
+/** The sun altitude that would give the same light as an eclipsed sun at this altitude */
+export function lightAltitude(altitudeDeg: number, darkness: number): number {
+  // A cap that comes down from overhead: a sun higher than about 20 degrees all looks the same
+  const cap = 20 - 26.5 * Math.pow(darkness, 0.8) + 1400 * Math.max(0, 0.05 - darkness)
+  return Math.min(altitudeDeg, cap)
 }
 
 type RGB = [number, number, number]
