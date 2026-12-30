@@ -73,6 +73,7 @@ export function Sundial() {
 
   const handleDateSelect = (date: Date | undefined) => {
     if (date) {
+      setManualOverride(true) // otherwise the clock puts today's date back
       setSelectedDate(date)
     }
   }
@@ -158,7 +159,8 @@ export function Sundial() {
             "hover:scale-105 active:scale-95"
           )}>
             <CalendarIcon className="size-3" />
-            <span>{formatDateShort(selectedDate)}</span>
+            {/* The page is prerendered, so the server's date may not be the visitor's: wait for the browser */}
+            <span className="min-w-[6ch]">{sunTimes ? formatDateShort(selectedDate) : ""}</span>
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="end">

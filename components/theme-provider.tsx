@@ -3,8 +3,12 @@
 import type * as React from "react"
 import { createContext, useContext, useEffect, useState, useCallback } from "react"
 import SunCalc from "suncalc3"
+import { DEFAULT_LATITUDE, longitudeFromTimezone } from "@/lib/theme-init"
+import { autoWeather, type Weather, type WeatherChoice } from "@/lib/scene/season"
 
 type ThemeMode = "auto" | "day" | "night"
+
+const defaultLocation = () => ({ lat: DEFAULT_LATITUDE, lon: longitudeFromTimezone() })
 
 interface ThemeContextType {
   timeOfDay: number
@@ -30,6 +34,11 @@ interface ThemeContextType {
   requestLocation: () => void
   hasLocationPermission: boolean
   location: { lat: number; lon: number } | null
+  /** The weather being shown */
+  weather: Weather
+  /** What the visitor picked; "auto" follows the date */
+  weatherChoice: WeatherChoice
+  setWeatherChoice: (choice: WeatherChoice) => void
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
@@ -52,6 +61,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     sunsetStart?: { azimuth: number }
   } | null>(null)
   const [selectedDate, setSelectedDate] = useState<Date>(new Date())
+  const [weatherChoice, setWeatherChoice] = useState<WeatherChoice>("auto")
   const [themeMode, setThemeModeState] = useState<ThemeMode>("auto")
 
   // Load theme mode from localStorage on mount
@@ -81,6 +91,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } else {
       // Auto mode - sync to current time
       setManualOverride(false)
+      setWeatherChoice("auto")
       const now = new Date()
       const hour = now.getHours() + now.getMinutes() / 60
       setTimeOfDayState(hour)
@@ -92,7 +103,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const requestLocation = useCallback(() => {
     // If already using location, turn it off
     if (hasLocationPermission) {
-      setLocation({ lat: 39.8283, lon: -98.5795 })
+      setLocation(defaultLocation())
       setHasLocationPermission(false)
       return
     }
@@ -108,8 +119,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           setHasLocationPermission(true)
         },
         () => {
-          // Fallback to approximate center of US if geolocation fails
-          setLocation({ lat: 39.8283, lon: -98.5795 })
+          // Fall back to the timezone-based estimate if geolocation fails
+          setLocation(defaultLocation())
           setHasLocationPermission(false)
         },
       )
@@ -119,7 +130,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // Initialize with fallback location
   useEffect(() => {
     // Start with fallback location
-    setLocation({ lat: 39.8283, lon: -98.5795 })
+    setLocation(defaultLocation())
   }, [])
 
   useEffect(() => {
@@ -211,14 +222,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   // Apply dark class to document
   useEffect(() => {
-    if (!mounted) return
+    // Until the sun position is known, keep the class set by themeInitScript
+    if (!mounted || !sunPosition) return
 
     if (isDark) {
       document.documentElement.classList.add("dark")
     } else {
       document.documentElement.classList.remove("dark")
     }
-  }, [isDark, mounted])
+  }, [isDark, mounted, sunPosition])
 
   const setTimeOfDay = useCallback((time: number) => {
     setTimeOfDayState(time)
@@ -246,6 +258,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           requestLocation,
           hasLocationPermission: false,
           location: null,
+          weather: "clear",
+          weatherChoice: "auto",
+          setWeatherChoice,
         }}
       >
         {children}
@@ -272,6 +287,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         requestLocation,
         hasLocationPermission,
         location,
+        weather: weatherChoice === "auto" ? autoWeather(selectedDate, location?.lat ?? DEFAULT_LATITUDE) : weatherChoice,
+        weatherChoice,
+        setWeatherChoice,
       }}
     >
       {children}

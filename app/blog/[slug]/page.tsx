@@ -3,7 +3,7 @@ import { getPostBySlug, getAllPosts } from "@/lib/blog"
 import { markdownToHtml } from "@/lib/markdown"
 import { notFound } from "next/navigation"
 import { Calendar, Clock, ArrowLeft } from "lucide-react"
-import { format } from "date-fns"
+import { format, parseISO } from "date-fns"
 import Link from "next/link"
 import type { Metadata } from "next"
 
@@ -114,7 +114,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ slug:
             <div className="flex items-center gap-4 mb-4">
               <div className="flex items-center gap-1.5 text-muted-foreground">
                 <Calendar className="w-4 h-4" />
-                <span className="text-sm font-mono">{format(new Date(post.date), "MMMM d, yyyy")}</span>
+                <span className="text-sm font-mono">{format(parseISO(post.date), "MMMM d, yyyy")}</span>
               </div>
               <div className="flex items-center gap-1.5 text-muted-foreground">
                 <Clock className="w-4 h-4" />

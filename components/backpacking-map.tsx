@@ -6,6 +6,7 @@ import { MapPin, Footprints, Tent, Ship, X, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import Image from "next/image"
 import mapboxgl from "mapbox-gl"
+import "mapbox-gl/dist/mapbox-gl.css"
 
 type ActivityType = "hike" | "backpacking" | "canoe"
 
@@ -23,7 +24,7 @@ const trailLocations: TrailLocation[] = [
   { name: "Pictured Rocks", location: "Michigan", lat: 46.5486444, lng: -86.4466472, activity: "backpacking", image: "pictured-rocks.jpg" },
   { name: "Boundary Waters", location: "Minnesota", lat: 47.9710, lng: -92.0739, activity: "canoe", image: "boundary-waters.jpg" },
   { name: "Mondeaux Hardwoods", location: "Wisconsin", lat: 45.2483083, lng: -90.5041667, activity: "backpacking", image: "mondeaux-hardwoods.jpg" },
-  { name: "Arapaho & Roosevelt National Forests", location: "Colorado", lat: 39.8157528, lng: -105.6995389, activity: "backpacking", image: "arapaho-roosevelt.JPG" },
+  { name: "Arapaho & Roosevelt National Forests", location: "Colorado", lat: 39.8157528, lng: -105.6995389, activity: "backpacking", image: "arapaho-roosevelt.jpg" },
   { name: "Guadalupe Mountains National Park", location: "Texas", lat: 31.9265, lng: -104.8676, activity: "backpacking", image: "guadalupe-mountains.jpg" },
   { name: "Big Bend National Park", location: "Texas", lat: 29.2498, lng: -103.2500, activity: "backpacking", image: "big-bend.jpeg" },
   { name: "Ouachita National Forest", location: "Arkansas", lat: 34.3505, lng: -93.9093, activity: "backpacking", image: "ouachita.jpg" },
@@ -60,7 +61,6 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
   const [imageLoading, setImageLoading] = useState(false)
   const [thumbnailLoading, setThumbnailLoading] = useState(true)
   const { isDark } = useTheme()
-  const initialStyleRef = useRef(isDark)
 
   // Initialize map
   useEffect(() => {
@@ -74,7 +74,7 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
 
     map.current = new mapboxgl.Map({
       container: mapContainer.current,
-      style: initialStyleRef.current ? "mapbox://styles/mapbox/dark-v11" : "mapbox://styles/mapbox/outdoors-v12",
+      style: document.documentElement.classList.contains("dark") ? "mapbox://styles/mapbox/dark-v11" : "mapbox://styles/mapbox/outdoors-v12",
       center: [-98, 39],
       zoom: 3.5,
       interactive: true,
@@ -121,7 +121,7 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
       map.current?.remove()
       map.current = null
     }
-  }, [mapboxToken, isDark])
+  }, [mapboxToken])
 
   // Handle theme changes
   useEffect(() => {
@@ -261,6 +261,7 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
               src={`/${selectedLocation.image}`}
               alt={selectedLocation.name}
               fill
+              sizes="(min-width: 768px) 66vw, 100vw"
               className={cn(
                 "object-cover transition-opacity duration-300",
                 imageLoading ? "opacity-0" : "opacity-100"
@@ -273,6 +274,7 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/30" />
             <button
               onClick={handleCloseExpanded}
+              aria-label="Close photo"
               className="absolute top-3 right-3 p-2 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-sm transition-colors z-10"
             >
               <X className="w-5 h-5 text-white" />
@@ -291,6 +293,7 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
               {/* Image - clickable */}
               <button
                 onClick={handleImageClick}
+                aria-label={`Enlarge photo of ${selectedLocation.name}`}
                 className="relative w-32 h-24 rounded-lg overflow-hidden flex-shrink-0 bg-muted hover:ring-2 hover:ring-primary/50 transition-all cursor-zoom-in"
               >
                 {thumbnailLoading && (
@@ -302,6 +305,7 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
                   src={`/${selectedLocation.image}`}
                   alt={selectedLocation.name}
                   fill
+                  sizes="128px"
                   className={cn(
                     "object-cover transition-opacity duration-300",
                     thumbnailLoading ? "opacity-0" : "opacity-100"
@@ -324,6 +328,7 @@ export function BackpackingMap({ mapboxToken }: BackpackingMapProps) {
                   </div>
                   <button
                     onClick={handleClosePopup}
+                    aria-label="Close location details"
                     className="p-1 rounded-md hover:bg-muted transition-colors"
                   >
                     <X className="w-4 h-4 text-muted-foreground" />

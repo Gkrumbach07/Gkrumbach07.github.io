@@ -4,8 +4,9 @@ import { FeaturedProjects } from "@/components/featured-projects"
 import { RecentActivity } from "@/components/recent-activity"
 import { PinnedBlogs } from "@/components/pinned-blogs"
 import { Footer } from "@/components/footer"
-import { getPinnedRepos, getRepositoryContributions } from "@/lib/github"
-import { getPinnedPosts } from "@/lib/blog"
+import { getFeaturedRepos, getRepositoryContributions } from "@/lib/github"
+import { getHomepagePosts } from "@/lib/blog"
+import { firstPaintCss } from "@/lib/scene/first-paint"
 import type { Project } from "@/components/project-card"
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://gagekrumbach.com"
@@ -37,13 +38,13 @@ const jsonLd = {
 }
 
 export default async function Home() {
-  const [pinnedRepos, repositoryContributions, pinnedPosts] = await Promise.all([
-    getPinnedRepos(),
+  const [repositoryContributions, latestPosts] = await Promise.all([
     getRepositoryContributions(),
-    getPinnedPosts(),
+    getHomepagePosts(),
   ])
+  const featuredRepos = await getFeaturedRepos(repositoryContributions)
 
-  const featuredProjects: Project[] = pinnedRepos.map((repo) => ({
+  const featuredProjects: Project[] = featuredRepos.map((repo) => ({
     id: repo.id,
     name: repo.full_name,
     description: repo.description,
@@ -63,9 +64,9 @@ export default async function Home() {
       />
       <main className="relative">
         <Navigation isHomePage />
-        <HeroSection />
+        <HeroSection firstPaint={firstPaintCss(new Date())} />
         <FeaturedProjects projects={featuredProjects} />
-        <PinnedBlogs posts={pinnedPosts} />
+        {latestPosts.length > 0 && <PinnedBlogs posts={latestPosts} />}
         <RecentActivity repositories={repositoryContributions} />
 
         <Footer />

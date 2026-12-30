@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { Calendar, ArrowRight } from "lucide-react"
-import { format } from "date-fns"
+import { format, parseISO } from "date-fns"
 
 export interface BlogPost {
   slug: string
@@ -24,7 +24,7 @@ export function BlogCard({ post }: BlogCardProps) {
       <div className="flex items-center gap-3 mb-3">
         <div className="flex items-center gap-1.5 text-muted-foreground">
           <Calendar className="w-3.5 h-3.5" />
-          <span className="text-xs font-mono">{format(new Date(post.date), "MMM d, yyyy")}</span>
+          <span className="text-xs font-mono">{format(parseISO(post.date), "MMM d, yyyy")}</span>
         </div>
         <span className="text-xs font-mono text-muted-foreground">{post.readingTime}</span>
         {post.pinned && (

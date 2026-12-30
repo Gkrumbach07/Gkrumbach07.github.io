@@ -55,11 +55,11 @@ export async function getAllPosts(): Promise<BlogPost[]> {
 }
 
 /**
- * Gets pinned blog posts
+ * Gets posts for the homepage: pinned first, then the most recent
  */
-export async function getPinnedPosts(): Promise<BlogPost[]> {
+export async function getHomepagePosts(limit = 3): Promise<BlogPost[]> {
   const posts = await getAllPosts()
-  return posts.filter((post) => post.pinned)
+  return [...posts.filter((post) => post.pinned), ...posts.filter((post) => !post.pinned)].slice(0, limit)
 }
 
 /**
@@ -67,19 +67,16 @@ export async function getPinnedPosts(): Promise<BlogPost[]> {
  */
 export async function getPostBySlug(slug: string): Promise<BlogPostWithContent | undefined> {
   try {
-    const fullPath = path.join(postsDirectory, `${slug}.md`)
-    const mdxPath = path.join(postsDirectory, `${slug}.mdx`)
-
-    let filePath: string
-    if (fs.existsSync(fullPath)) {
-      filePath = fullPath
-    } else if (fs.existsSync(mdxPath)) {
-      filePath = mdxPath
+    // Spell out the folder at each read so the build only bundles content/posts,
+    // not the whole project
+    let fileContents: string
+    if (fs.existsSync(path.join(process.cwd(), "content/posts", `${slug}.md`))) {
+      fileContents = fs.readFileSync(path.join(process.cwd(), "content/posts", `${slug}.md`), "utf8")
+    } else if (fs.existsSync(path.join(process.cwd(), "content/posts", `${slug}.mdx`))) {
+      fileContents = fs.readFileSync(path.join(process.cwd(), "content/posts", `${slug}.mdx`), "utf8")
     } else {
       return undefined
     }
-
-    const fileContents = fs.readFileSync(filePath, "utf8")
     const { data, content } = matter(fileContents)
 
     // Calculate reading time if not provided

@@ -2,12 +2,16 @@ const GITHUB_USERNAME = process.env.NEXT_PUBLIC_GITHUB_USERNAME || "octocat"
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN
 const GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
 
-// Pinned project repos to feature on the homepage
-const PINNED_REPOS = [
-  "ambient-code/platform",
-  "Gkrumbach07/bwca-pathfinder",
+// Shown only when the activity data can't be loaded; normally the homepage
+// features whatever has had the most activity in the last three months.
+const FALLBACK_FEATURED_REPOS = [
+  "ai-openshell/console",
+  "Gkrumbach07/bwca-canoe",
   "opendatahub-io/odh-dashboard",
+  "ai-openshell/sdk-go",
 ]
+const FEATURED_COUNT = 4
+const FEATURED_MONTHS = 3
 
 export interface GitHubRepo {
   id: number
@@ -21,6 +25,9 @@ export interface GitHubRepo {
   language: string
   topics: string[]
   pushed_at: string
+  private: boolean
+  visibility?: string
+  archived: boolean
 }
 
 export interface GitHubEvent {
@@ -103,43 +110,59 @@ export async function getStarredRepos(): Promise<GitHubRepo[]> {
   }
 }
 
-export async function getPinnedRepos(): Promise<GitHubRepo[]> {
+/** Activity in the most recent `months` calendar months, including any forks grouped under the repo. */
+function recentActivity(repo: RepositoryContribution, months = FEATURED_MONTHS): number {
+  const own = repo.monthlyActivity
+    .slice(-months)
+    .reduce((sum, m) => sum + m.commits + m.pullRequests + m.reviews, 0)
+  return own + (repo.forkVariants ?? []).reduce((sum, v) => sum + recentActivity(v, months), 0)
+}
+
+/** The public, unarchived repos with the most recent activity. Expects `contributions` sorted by it. */
+export async function getFeaturedRepos(contributions: RepositoryContribution[]): Promise<GitHubRepo[]> {
   if (!GITHUB_TOKEN) {
     console.error("GitHub token not configured")
     return []
   }
 
-  try {
-    const headers: HeadersInit = {
-      Accept: "application/vnd.github.v3+json",
-      Authorization: `Bearer ${GITHUB_TOKEN}`,
-    }
+  // A few spares, in case some turn out to be archived
+  const active = contributions
+    .filter((repo) => recentActivity(repo) > 0)
+    .slice(0, FEATURED_COUNT * 2)
+    .map((repo) => repo.nameWithOwner)
+  const names = active.length > 0 ? active : FALLBACK_FEATURED_REPOS
 
-    const repos = await Promise.all(
-      PINNED_REPOS.map(async (repoFullName) => {
-        try {
-          const res = await fetch(`https://api.github.com/repos/${repoFullName}`, {
-            headers,
-            next: { revalidate: 3600 },
-          })
+  const repos = await Promise.all(
+    names.map(async (repoFullName): Promise<GitHubRepo | null> => {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${repoFullName}`, {
+          headers: {
+            Accept: "application/vnd.github.v3+json",
+            Authorization: `Bearer ${GITHUB_TOKEN}`,
+          },
+          next: { revalidate: 1800 },
+        })
 
-          if (!res.ok) {
-            console.error(`Failed to fetch ${repoFullName}: ${res.status}`)
-            return null
-          }
-          return res.json()
-        } catch (error) {
-          console.error(`Error fetching ${repoFullName}:`, error)
+        if (!res.ok) {
+          console.error(`Failed to fetch a featured repo: ${res.status}`)
           return null
         }
-      })
-    )
+        return res.json()
+      } catch (error) {
+        console.error("Error fetching a featured repo:", error)
+        return null
+      }
+    })
+  )
 
-    return repos.filter((repo): repo is GitHubRepo => repo !== null)
-  } catch (error) {
-    console.error("Error fetching pinned repos:", error)
-    return []
-  }
+  return repos
+    .filter((repo): repo is GitHubRepo => repo !== null && isPublicRepo(repo) && !repo.archived)
+    .slice(0, FEATURED_COUNT)
+}
+
+/** The token can read private and organization-internal repos, so only an explicit "public" passes. */
+function isPublicRepo(repo: { private: boolean; visibility?: string }): boolean {
+  return repo.private === false && repo.visibility === "public"
 }
 
 export async function getUserRepos(): Promise<GitHubRepo[]> {
@@ -255,7 +278,7 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
     const repoLastActivityDate: { [repoName: string]: string } = {} // Track most recent activity date per repo
     
     // Fetch 6 months of data
-    for (let monthsAgo = 0; monthsAgo < 6; monthsAgo++) {
+    await Promise.all([0, 1, 2, 3, 4, 5].map(async (monthsAgo) => {
       const { from, to } = getMonthDateRange(monthsAgo)
       const monthDate = new Date(from)
       const monthKey = `${formatMonthShort(monthDate)} ${monthDate.getFullYear()}`
@@ -264,12 +287,13 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
         query ContributionActivity($username: String!, $from: DateTime!, $to: DateTime!) {
           user(login: $username) {
             contributionsCollection(from: $from, to: $to) {
-              commitContributionsByRepository(maxRepositories: 25) {
+              commitContributionsByRepository(maxRepositories: 100) {
                 repository {
                   nameWithOwner
                   url
                   isFork
                   isPrivate
+                  visibility
                   parent {
                     nameWithOwner
                     url
@@ -283,12 +307,13 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
                 }
               }
               
-              pullRequestContributionsByRepository(maxRepositories: 25) {
+              pullRequestContributionsByRepository(maxRepositories: 100) {
                 repository {
                   nameWithOwner
                   url
                   isFork
                   isPrivate
+                  visibility
                   parent {
                     nameWithOwner
                     url
@@ -306,12 +331,13 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
                 }
               }
               
-              pullRequestReviewContributionsByRepository(maxRepositories: 25) {
+              pullRequestReviewContributionsByRepository(maxRepositories: 100) {
                 repository {
                   nameWithOwner
                   url
                   isFork
                   isPrivate
+                  visibility
                   parent {
                     nameWithOwner
                     url
@@ -350,20 +376,20 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
 
       if (!res.ok) {
         console.error(`GitHub GraphQL API returned ${res.status}`)
-        continue
+        return
       }
 
       const data = await res.json()
       
       if (data.errors) {
         console.error("GraphQL errors:", data.errors)
-        continue
+        return
       }
 
       const collection = data.data?.user?.contributionsCollection
       
       if (!collection) {
-        continue
+        return
       }
 
       // Initialize month data
@@ -372,8 +398,8 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
       // Helper: Check if repo should be included
       // Returns null if the repo should be hidden (private or user's fork)
       const shouldIncludeRepo = (repository: any) => {
-        // Skip private repositories
-        if (repository.isPrivate) {
+        // Only show repositories anyone can open (this also drops organization-internal ones)
+        if (repository.isPrivate !== false || repository.visibility !== "PUBLIC") {
           return null
         }
         
@@ -527,11 +553,10 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
           }
         })
       })
-    }
+    }))
 
     // Transform to repository-centric structure
     const repoContributions: { [repoName: string]: RepositoryContribution } = {}
-    const monthKeys = Object.keys(monthlyDataByRepo).reverse() // Oldest to newest
 
     Object.entries(repoUrls).forEach(([repoName, url]) => {
       const monthlyActivity: MonthlyActivity[] = []
@@ -544,7 +569,8 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
       // Build monthly activity array
       for (let i = 0; i < 6; i++) {
         const targetDate = new Date()
-        targetDate.setMonth(targetDate.getMonth() - (5 - i))
+        // Pin to the 1st: "6 months before Aug 31" would otherwise roll into March
+        targetDate.setMonth(targetDate.getMonth() - (5 - i), 1)
         const monthKey = `${formatMonthShort(targetDate)} ${targetDate.getFullYear()}`
         
         const monthData = monthlyDataByRepo[monthKey]?.[repoName] || {
@@ -571,9 +597,9 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
         totalPullRequestsMerged += monthData.pullRequestsMerged
       }
 
-      // Calculate month-over-month change (current month vs previous month)
-      const currentMonth = monthlyActivity[monthlyActivity.length - 1]
-      const previousMonth = monthlyActivity[monthlyActivity.length - 2]
+      // Compare the last two complete months; the current one is still filling up
+      const currentMonth = monthlyActivity[monthlyActivity.length - 2]
+      const previousMonth = monthlyActivity[monthlyActivity.length - 3]
       
       const commitsChange = currentMonth.commits - previousMonth.commits
       const pullRequestsChange = currentMonth.pullRequests - previousMonth.pullRequests
@@ -599,23 +625,30 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
       }
     })
 
-    // Group repos by base name and find variants (e.g., mlflow/mlflow, org/mlflow, etc.)
-    const getBaseName = (nameWithOwner: string) => {
-      return nameWithOwner.split('/')[1] // e.g., "opendatahub-io/mlflow" -> "mlflow"
-    }
-    
-    const groupedByBaseName: { [baseName: string]: string[] } = {}
-    
-    Object.keys(repoContributions).forEach((repoName) => {
-      const baseName = getBaseName(repoName)
-      if (!groupedByBaseName[baseName]) {
-        groupedByBaseName[baseName] = []
+    // Group forks with the repo they came from, following chains of forks
+    // (red-hat-data-services/x -> opendatahub-io/x -> upstream/x)
+    const getRoot = (repoName: string) => {
+      let root = repoName
+      for (let depth = 0; depth < 5; depth++) {
+        const parent = repoMetadata[root]?.parent
+        if (!parent) break
+        root = parent
       }
-      groupedByBaseName[baseName].push(repoName)
+      return root
+    }
+
+    const groupedByRoot: { [root: string]: string[] } = {}
+
+    Object.keys(repoContributions).forEach((repoName) => {
+      const root = getRoot(repoName)
+      if (!groupedByRoot[root]) {
+        groupedByRoot[root] = []
+      }
+      groupedByRoot[root].push(repoName)
     })
     
     // For each group with multiple repos, find the most active and attach variants
-    Object.values(groupedByBaseName).forEach((repos) => {
+    Object.values(groupedByRoot).forEach((repos) => {
       if (repos.length <= 1) return // No variants
       
       // Find the repo with the most total activity
@@ -664,19 +697,12 @@ export async function getRepositoryContributions(): Promise<RepositoryContributi
       })
     })
 
-    // Sort by most recent activity date (using actual timestamps from commits, PRs, and reviews)
-    const sortedRepos = Object.values(repoContributions).sort((a, b) => {
-      // Primary sort: by actual last activity date (most recent first)
-      // ISO date strings can be compared lexicographically
-      if (b.lastActivityDate !== a.lastActivityDate) {
-        return b.lastActivityDate.localeCompare(a.lastActivityDate)
-      }
-      
-      // Fallback: sort by total activity across all months
-      const totalA = a.totalCommits + a.totalPullRequestsOpen + a.totalPullRequestsClosed + a.totalPullRequestsMerged + a.totalReviews
-      const totalB = b.totalCommits + b.totalPullRequestsOpen + b.totalPullRequestsClosed + b.totalPullRequestsMerged + b.totalReviews
-      return totalB - totalA
-    })
+    // Most active over the last few months first, so one stray review doesn't
+    // outrank the main work; ties go to the most recently touched
+    const sortedRepos = Object.values(repoContributions).sort(
+      (a, b) =>
+        recentActivity(b) - recentActivity(a) || b.lastActivityDate.localeCompare(a.lastActivityDate)
+    )
 
     return sortedRepos
   } catch (error) {
